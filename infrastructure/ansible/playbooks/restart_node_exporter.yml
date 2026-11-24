@@ -1,0 +1,33 @@
+---
+- name: Remediate Node Exporter service
+  hosts: eop_servers
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Restart Node Exporter
+      ansible.builtin.service:
+        name: prometheus-node-exporter
+        state: restarted
+        enabled: true
+
+    - name: Verify Node Exporter service is active
+      ansible.builtin.command:
+        cmd: systemctl is-active prometheus-node-exporter
+      register: exporter_service
+      changed_when: false
+      failed_when: exporter_service.stdout != "active"
+
+    - name: Verify Node Exporter metrics endpoint
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9100/metrics
+        method: GET
+        status_code: 200
+        return_content: false
+      register: exporter_metrics
+
+    - name: Report remediation verification
+      ansible.builtin.debug:
+        msg:
+          - "Node Exporter service: {{ exporter_service.stdout }}"
+          - "Metrics endpoint HTTP status: {{ exporter_metrics.status }}"

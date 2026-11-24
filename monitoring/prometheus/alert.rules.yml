@@ -1,0 +1,70 @@
+groups:
+  - name: eop-infrastructure-alerts
+    rules:
+      - alert: HighCPUUsage
+        expr: |
+          100 * (1 - avg by (instance) (
+            rate(node_cpu_seconds_total{job="eop-linux-01",mode="idle"}[5m])
+          )) > 90
+        for: 1m
+        labels:
+          severity: critical
+          hostname: eop-linux-01
+        annotations:
+          summary: "Critical CPU usage on eop-linux-01"
+          description: "CPU usage has exceeded 90% for at least one minute."
+
+      - alert: HighCPUUsage
+        expr: |
+          (
+            100 * (1 - avg by (instance) (
+              rate(node_cpu_seconds_total{job="eop-linux-01",mode="idle"}[5m])
+            )) > 70
+          )
+          and
+          (
+            100 * (1 - avg by (instance) (
+              rate(node_cpu_seconds_total{job="eop-linux-01",mode="idle"}[5m])
+            )) <= 90
+          )
+        for: 1m
+        labels:
+          severity: warning
+          hostname: eop-linux-01
+        annotations:
+          summary: "Elevated CPU usage on eop-linux-01"
+          description: "CPU usage has exceeded 70% for at least one minute."
+
+      - alert: HighDiskUsage
+        expr: |
+          100 * (
+            1 -
+            node_filesystem_avail_bytes{
+              job="eop-linux-01",
+              mountpoint="/",
+              fstype!~"tmpfs|overlay"
+            }
+            /
+            node_filesystem_size_bytes{
+              job="eop-linux-01",
+              mountpoint="/",
+              fstype!~"tmpfs|overlay"
+            }
+          ) > 80
+        for: 2m
+        labels:
+          severity: warning
+          hostname: eop-linux-01
+        annotations:
+          summary: "High disk usage on eop-linux-01"
+          description: "Root filesystem usage has exceeded 80% for at least two minutes."
+
+      - alert: ServerUnavailable
+        expr: up{job="eop-linux-01"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          hostname: eop-linux-01
+        annotations:
+          summary: "Server unavailable: eop-linux-01"
+          description: "Prometheus cannot scrape the Node Exporter endpoint."

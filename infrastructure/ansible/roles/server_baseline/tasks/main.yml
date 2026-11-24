@@ -1,0 +1,15 @@
+---
+- name: Install essential administration tools
+  ansible.builtin.apt:
+    name:
+      - curl
+      - git
+      - htop
+    state: present
+    update_cache: true
+
+- name: Ensure SSH service is enabled and running
+  ansible.builtin.service:
+    name: ssh
+    state: started
+    enabled: true

@@ -1,0 +1,14 @@
+route:
+  receiver: eop-webhook
+  group_by:
+    - alertname
+    - hostname
+  group_wait: 10s
+  group_interval: 30s
+  repeat_interval: 4h
+
+receivers:
+  - name: eop-webhook
+    webhook_configs:
+      - url: http://host.docker.internal:3001/api/alerts/webhook
+        send_resolved: true

@@ -1,0 +1,8 @@
+---
+- name: Configure EOP Linux Server
+  hosts: eop_servers
+  become: true
+  gather_facts: true
+
+  roles:
+    - server_baseline

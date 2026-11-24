@@ -1,0 +1,23 @@
+---
+- name: EOP Linux Server Audit
+  hosts: eop_servers
+  gather_facts: true
+  become: false
+
+  tasks:
+    - name: Display server identity
+      ansible.builtin.debug:
+        msg:
+          - "Hostname: {{ ansible_hostname }}"
+          - "Operating System: {{ ansible_distribution }} {{ ansible_distribution_version }}"
+          - "Kernel: {{ ansible_kernel }}"
+
+    - name: Display CPU and memory information
+      ansible.builtin.debug:
+        msg:
+          - "CPU Cores: {{ ansible_processor_vcpus }}"
+          - "Total Memory: {{ ansible_memtotal_mb }} MB"
+
+    - name: Display root filesystem information
+      ansible.builtin.debug:
+        var: ansible_mounts | selectattr('mount', 'equalto', '/') | list
