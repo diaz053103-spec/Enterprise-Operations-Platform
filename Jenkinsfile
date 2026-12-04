@@ -13,6 +13,8 @@ pipeline {
 
     environment {
         PROJECT_NAME = 'Enterprise Operations Platform'
+        DEPLOY_HOST = '192.168.64.2'
+        DEPLOY_USER = 'eopadmin1'
     }
 
     stages {
@@ -44,7 +46,7 @@ pipeline {
                 dir('frontend') {
                     sh '''
                         npm ci
-                        npm run build
+                        NEXT_PUBLIC_API_URL=http://192.168.64.2:3001 npm run build
                     '''
                 }
             }
@@ -56,8 +58,55 @@ pipeline {
                     sh '''
                         npm ci
                         node --check src/server.js
-
                         echo "Backend syntax validation passed."
+                    '''
+                }
+            }
+        }
+
+        stage('Deploy to Ubuntu') {
+            steps {
+                sshagent(credentials: ['eop-ubuntu-deploy']) {
+                    sh '''
+                        set -eu
+
+                        ssh \
+                            -o BatchMode=yes \
+                            -o StrictHostKeyChecking=yes \
+                            "$DEPLOY_USER@$DEPLOY_HOST" 'bash -s' <<'REMOTE'
+set -e
+
+echo "===== UPDATING APPLICATION CODE ====="
+cd /opt/eop/app
+git fetch origin main
+git reset --hard origin/main
+
+echo "===== DEPLOYING BACKEND ====="
+cd /opt/eop/app/backend
+npm ci --omit=dev
+sudo systemctl restart eop-backend
+
+echo "===== BUILDING FRONTEND ====="
+cd /opt/eop/app/frontend
+npm ci
+NEXT_PUBLIC_API_URL=http://192.168.64.2:3001 npm run build
+npm prune --omit=dev
+
+echo "===== RESTARTING FRONTEND ====="
+sudo systemctl restart eop-frontend
+
+sleep 5
+
+echo "===== VERIFYING BACKEND ====="
+curl -fsS http://127.0.0.1:3001/api/health
+
+echo
+echo "===== VERIFYING FRONTEND ====="
+curl -fsSI http://127.0.0.1:3000
+
+echo
+echo "===== DEPLOYMENT SUCCESSFUL ====="
+REMOTE
                     '''
                 }
             }
@@ -66,7 +115,7 @@ pipeline {
 
     post {
         success {
-            echo 'EOP pipeline completed successfully!'
+            echo 'EOP CI/CD pipeline completed successfully!'
         }
 
         failure {
