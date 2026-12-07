@@ -490,7 +490,7 @@ export default function Home() {
             <span className="telemetry-label">SECRET SCANNING</span>
             <div className="security-card-value">
               <Pill value={
-                securityData?.jobs?.flatMap(j => j.steps || []).find(x => /gitleaks/i.test(x.name))?.conclusion || "UNKNOWN"
+                securityData?.jobs?.flatMap(j => j.steps || []).find(x => /gitleaks|secret/i.test(x.name))?.conclusion || "UNKNOWN"
               } />
             </div>
             <small>Gitleaks workflow step</small>
@@ -499,7 +499,7 @@ export default function Home() {
             <span className="telemetry-label">VULNERABILITY SCANNING</span>
             <div className="security-card-value">
               <Pill value={
-                securityData?.jobs?.flatMap(j => j.steps || []).find(x => /trivy/i.test(x.name))?.conclusion || "UNKNOWN"
+                securityData?.jobs?.flatMap(j => j.steps || []).find(x => /trivy|dependenc|infrastructure/i.test(x.name))?.conclusion || "UNKNOWN"
               } />
             </div>
             <small>Trivy workflow step</small>
