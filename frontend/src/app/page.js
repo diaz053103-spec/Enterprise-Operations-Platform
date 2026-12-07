@@ -29,6 +29,10 @@ export default function Home() {
   const [servers, setServers] = useState([]);
   const [incidents, setIncidents] = useState([]);
   const [deployments, setDeployments] = useState([]);
+  const [pipelineRuns, setPipelineRuns] = useState([]);
+  const [securityData, setSecurityData] = useState(null);
+  const [pipelineError, setPipelineError] = useState("");
+  const [securityError, setSecurityError] = useState("");
   const [metrics, setMetrics] = useState(null);
   const [metricsError, setMetricsError] = useState("");
   const [error, setError] = useState("");
@@ -74,6 +78,28 @@ export default function Home() {
         setMetrics(null);
         setMetricsError(metricsFailure.message || "Metrics unavailable");
       }
+
+      // Optional dashboard feeds must not take the core control plane offline.
+      const [pipelineResult, securityResult] = await Promise.allSettled([
+        fetch(`${API}/api/pipelines/runs`, { cache: "no-store" }),
+        fetch(`${API}/api/security`, { cache: "no-store" })
+      ]);
+
+      if (pipelineResult.status === "fulfilled" && pipelineResult.value.ok) {
+        const payload = await pipelineResult.value.json();
+        setPipelineRuns(Array.isArray(payload.runs) ? payload.runs : []);
+        setPipelineError("");
+      } else {
+        setPipelineError("Pipeline history unavailable");
+      }
+
+      if (securityResult.status === "fulfilled" && securityResult.value.ok) {
+        setSecurityData(await securityResult.value.json());
+        setSecurityError("");
+      } else {
+        setSecurityError("GitHub security data unavailable");
+      }
+
       setLastUpdated(new Date());
       setError("");
     } catch (e) {
@@ -182,7 +208,7 @@ export default function Home() {
           <div className="identity-caption">ENTERPRISE OPERATIONS PLATFORM <b>/</b> CONTROL PLANE</div>
         </div>
         <nav className="top-nav">
-          {["COMMAND", "INFRASTRUCTURE", "INCIDENTS", "DEPLOYMENTS"].map((item) =>
+          {["COMMAND", "INFRASTRUCTURE", "INCIDENTS", "SECURITY", "CI/CD", "DEPLOYMENTS"].map((item) =>
             <button key={item} className={section === item ? "nav-active" : ""} onClick={() => setSection(item)}>{item}</button>
           )}
         </nav>
@@ -255,9 +281,9 @@ export default function Home() {
               <div className="event-entry"><span className="event-time">{lastUpdated ? lastUpdated.toLocaleTimeString() : "--:--"}</span><i className="event-dot green-dot" /><div><strong>Platform synchronization</strong><small>{error ? "API connection unavailable" : "Operational data refreshed"}</small></div></div>
               {incidents.slice(0, 8).map((item, i) =>
                 <div className="event-entry" key={item.id || i}>
-                  <span className="event-time">{item.created_at ? new Date(item.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "RECENT"}</span>
+                  <span className="event-time">{item.openedAt ? new Date(item.openedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "RECENT"}</span>
                   <i className={`event-dot ${["RESOLVED", "CLOSED"].includes(String(item.status).toUpperCase()) ? "green-dot" : "orange-dot"}`} />
-                  <div><strong>{item.title || "Incident event"}</strong><small>{item.incident_key || `INC-${item.id}`} / {item.status} / {item.severity}</small></div>
+                  <div><strong>{item.title || "Incident event"}</strong><small>{item.incidentKey || `INC-${item.id}`} / {item.status} / {item.severity}</small></div>
                 </div>
               )}
               {incidents.length === 0 && <div className="feed-empty">No incident events recorded.</div>}
@@ -351,7 +377,7 @@ export default function Home() {
               servers.slice(0, 4).map((s, i) =>
                 <button className={`machine-row ${selectedServer === i ? "machine-selected" : ""}`} key={s.id || i} onClick={() => setSelectedServer(i)}>
                   <span className="machine-icon">▣</span>
-                  <span className="machine-name"><strong>{s.hostname || s.name || "Unnamed server"}</strong><small>{s.ip_address || s.ip || "IP unavailable"} / {s.operating_system || s.os || "OS unknown"}</small></span>
+                  <span className="machine-name"><strong>{s.hostname || s.name || "Unnamed server"}</strong><small>{s.address || s.ip_address || s.ip || "IP unavailable"} / {s.operatingSystem || s.operating_system || s.os || "OS unknown"}</small></span>
                   <Pill value={s.status} />
                   <span className="machine-arrow">↗</span>
                 </button>
@@ -363,9 +389,9 @@ export default function Home() {
             {server ? <>
               <div className="machine-big-status"><Pill value={server.status} /></div>
               <div className="machine-details">
-                <div><small>IP ADDRESS</small><strong>{server.ip_address || server.ip || "—"}</strong></div>
-                <div><small>OPERATING SYSTEM</small><strong>{server.operating_system || server.os || "—"}</strong></div>
-                <div><small>MANAGEMENT</small><strong>{server.management_method || server.management || "—"}</strong></div>
+                <div><small>IP ADDRESS</small><strong>{server.address || server.ip_address || server.ip || "—"}</strong></div>
+                <div><small>OPERATING SYSTEM</small><strong>{server.operatingSystem || server.operating_system || server.os || "—"}</strong></div>
+                <div><small>MANAGEMENT</small><strong>{server.managementMethod || server.management_method || server.management || "—"}</strong></div>
                 <div><small>ROLE</small><strong>{server.role || "—"}</strong></div>
               </div>
             </> : <p className="muted">Select a registered machine to inspect its inventory details.</p>}
@@ -390,7 +416,7 @@ export default function Home() {
           return <div className="incident-response-card" key={item.id || i}>
             <div className="incident-console-row">
 
-              <div className="incident-main"><strong>{item.title}</strong><small>{item.incident_key || `INC-${item.id}`} / {item.hostname || "Unassigned server"}</small></div>
+              <div className="incident-main"><strong>{item.title}</strong><small>{item.incidentKey || `INC-${item.id}`} / {item.hostname || "Unassigned server"}</small></div>
 
               <Pill value={item.severity} /><Pill value={item.status} />
 
@@ -434,8 +460,170 @@ export default function Home() {
 
       {section === "DEPLOYMENTS" && <section className="console-panel">
         <div className="section-head"><div><span className="kicker">08 — RELEASE ENGINEERING</span><h2>Deployment history</h2></div><span className="feed-count">{deployments.length} RECORDS</span></div>
-        {deployments.map((d, i) => <div className="registry-row" key={d.id || i}><div><strong>{d.name || d.deployment_name || `Deployment ${d.id}`}</strong><small>{d.version || d.commit_hash || "Version unavailable"}</small></div><span>{d.environment || "—"}</span><Pill value={d.status} /></div>)}
+        {deployments.map((d, i) => <div className="registry-row" key={d.id || i}><div><strong>{d.application || d.name || d.deployment_name || `Deployment ${d.id}`}</strong><small>{d.version || d.commit_hash || "Version unavailable"}</small></div><span>{d.environment || "—"}</span><Pill value={d.status} /></div>)}
         {!deployments.length && <div className="feed-empty">No deployments recorded yet.</div>}
+      </section>}
+
+      {section === "SECURITY" && <section className="console-panel">
+        <div className="section-head">
+          <div>
+            <span className="kicker">09 — SECURITY OPERATIONS</span>
+            <h2>Security & supply chain visibility</h2>
+          </div>
+          <span className="feed-count">GITHUB ACTIONS / LIVE</span>
+        </div>
+
+        <div className="security-summary-grid">
+          <div className="security-card">
+            <span className="telemetry-label">WORKFLOW STATUS</span>
+            <div className="security-card-value">
+              <Pill value={securityData?.latest?.conclusion || securityData?.latest?.status || "UNKNOWN"} />
+            </div>
+            <small>{securityData?.latest?.name || "Waiting for workflow data"}</small>
+          </div>
+          <div className="security-card">
+            <span className="telemetry-label">RECORDED WORKFLOW RUNS</span>
+            <div className="security-card-number">{securityData?.totalRuns ?? "—"}</div>
+            <small>GitHub Actions history</small>
+          </div>
+          <div className="security-card">
+            <span className="telemetry-label">SECRET SCANNING</span>
+            <div className="security-card-value">
+              <Pill value={
+                securityData?.jobs?.flatMap(j => j.steps || []).find(x => /gitleaks/i.test(x.name))?.conclusion || "UNKNOWN"
+              } />
+            </div>
+            <small>Gitleaks workflow step</small>
+          </div>
+          <div className="security-card">
+            <span className="telemetry-label">VULNERABILITY SCANNING</span>
+            <div className="security-card-value">
+              <Pill value={
+                securityData?.jobs?.flatMap(j => j.steps || []).find(x => /trivy/i.test(x.name))?.conclusion || "UNKNOWN"
+              } />
+            </div>
+            <small>Trivy workflow step</small>
+          </div>
+        </div>
+
+        {securityError && <div className="connection-error">{securityError}. The main platform remains operational.</div>}
+
+        <div className="security-detail-grid">
+          <div className="security-subpanel">
+            <div className="section-head">
+              <div><span className="kicker">SCAN EXECUTION</span><h2>Latest security job steps</h2></div>
+            </div>
+            {!securityData?.jobs?.length ? (
+              <div className="feed-empty">No GitHub job details are available yet.</div>
+            ) : securityData.jobs.flatMap(job => job.steps || []).map((step, i) => (
+              <div className="registry-row" key={`${step.number}-${i}`}>
+                <div><strong>{step.name}</strong><small>STEP {step.number}</small></div>
+                <Pill value={step.conclusion || step.status} />
+              </div>
+            ))}
+          </div>
+
+          <div className="security-subpanel">
+            <div className="section-head">
+              <div><span className="kicker">REPOSITORY</span><h2>Security pipeline</h2></div>
+            </div>
+            <div className="security-repo">
+              <span>PROJECT</span><strong>{securityData?.repository || "diaz053103-spec/Enterprise-Operations-Platform"}</strong>
+            </div>
+            <div className="security-repo">
+              <span>WORKFLOW</span><strong>{securityData?.workflow || "eop-ci.yml"}</strong>
+            </div>
+            <div className="security-repo">
+              <span>BRANCH</span><strong>{securityData?.latest?.branch || "—"}</strong>
+            </div>
+            <div className="security-repo">
+              <span>COMMIT</span><strong>{securityData?.latest?.commit?.slice(0, 12) || "—"}</strong>
+            </div>
+            {securityData?.latest?.url && <a className="security-link" href={securityData.latest.url} target="_blank" rel="noreferrer">OPEN GITHUB WORKFLOW ↗</a>}
+            <p className="security-note">Scan status reflects GitHub Actions step results. Detailed vulnerability findings are not represented unless structured scan results are collected.</p>
+          </div>
+        </div>
+
+        <div className="section-head security-history-head">
+          <div><span className="kicker">RECENT EXECUTIONS</span><h2>Workflow history</h2></div>
+          <span className="feed-count">{securityData?.recentRuns?.length || 0} RUNS</span>
+        </div>
+        {(securityData?.recentRuns || []).map(run => (
+          <div className="registry-row" key={run.id}>
+            <div><strong>{run.name}</strong><small>{run.branch || "Unknown branch"} / {run.commit?.slice(0, 10) || "No commit"}</small></div>
+            <Pill value={run.conclusion || run.status} />
+            <a className="security-link compact-link" href={run.url} target="_blank" rel="noreferrer">VIEW ↗</a>
+          </div>
+        ))}
+        {!securityData?.recentRuns?.length && <div className="feed-empty">No workflow runs returned.</div>}
+      </section>}
+
+      {section === "CI/CD" && <section className="console-panel">
+        <div className="section-head">
+          <div>
+            <span className="kicker">10 — DELIVERY ENGINEERING</span>
+            <h2>Continuous integration & deployment</h2>
+          </div>
+          <span className="feed-count">JENKINS / PIPELINE TELEMETRY</span>
+        </div>
+
+        <div className="security-summary-grid">
+          <div className="security-card">
+            <span className="telemetry-label">RECORDED BUILDS</span>
+            <div className="security-card-number">{pipelineRuns.length.toString().padStart(2, "0")}</div>
+            <small>Latest 25 pipeline records</small>
+          </div>
+          <div className="security-card">
+            <span className="telemetry-label">SUCCESSFUL BUILDS</span>
+            <div className="security-card-number">{pipelineRuns.filter(r => r.status === "SUCCESS").length.toString().padStart(2, "0")}</div>
+            <small>Successful recorded runs</small>
+          </div>
+          <div className="security-card">
+            <span className="telemetry-label">FAILED BUILDS</span>
+            <div className="security-card-number">{pipelineRuns.filter(r => r.status === "FAILED").length.toString().padStart(2, "0")}</div>
+            <small>Failed recorded runs</small>
+          </div>
+          <div className="security-card">
+            <span className="telemetry-label">LATEST BUILD</span>
+            <div className="security-card-value"><Pill value={pipelineRuns[0]?.status || "NO DATA"} /></div>
+            <small>{pipelineRuns[0]?.buildNumber ? `Build #${pipelineRuns[0].buildNumber}` : "Awaiting Jenkins report"}</small>
+          </div>
+        </div>
+
+        {pipelineError && <div className="connection-error">{pipelineError}. Jenkins reporting will appear here after configuration.</div>}
+
+        {!pipelineRuns.length ? (
+          <div className="pipeline-empty">
+            <div className="pipeline-empty-icon">⌘</div>
+            <h3>Awaiting Jenkins pipeline telemetry</h3>
+            <p>The reporting endpoint is ready. Once Jenkins is configured with its reporting credential and event hooks, build history and stage results will populate here automatically.</p>
+          </div>
+        ) : pipelineRuns.map(run => (
+          <div className="pipeline-run-card" key={run.id}>
+            <div className="pipeline-run-header">
+              <div>
+                <span className="kicker">{run.provider} / BUILD {run.buildNumber}</span>
+                <h3>{run.branch || "Branch unavailable"}</h3>
+                <small>{run.commitHash?.slice(0, 12) || "Commit unavailable"} / {run.triggeredBy || "Unknown trigger"}</small>
+              </div>
+              <Pill value={run.status} />
+            </div>
+            <div className="pipeline-stages">
+              {(run.stages || []).map((stage, i) => (
+                <div className="pipeline-stage" key={`${run.id}-${stage.name}`}>
+                  <span className="stage-index">{String(i + 1).padStart(2, "0")}</span>
+                  <div><strong>{stage.name}</strong><small>{stage.completedAt ? new Date(stage.completedAt).toLocaleString() : "Stage timing unavailable"}</small></div>
+                  <Pill value={stage.status} />
+                </div>
+              ))}
+              {!run.stages?.length && <small className="muted">No stage events recorded for this build.</small>}
+            </div>
+            <div className="pipeline-run-footer">
+              <span>STARTED {run.startedAt ? new Date(run.startedAt).toLocaleString() : "—"}</span>
+              {run.buildUrl && <a className="security-link" href={run.buildUrl} target="_blank" rel="noreferrer">OPEN JENKINS BUILD ↗</a>}
+            </div>
+          </div>
+        ))}
       </section>}
 
       <footer className="control-footer"><span>EOP / ENTERPRISE OPERATIONS PLATFORM</span><span>CONTROL PLANE BUILD 0.2.0</span><span>LOCAL LAB / DEVELOPMENT</span></footer>

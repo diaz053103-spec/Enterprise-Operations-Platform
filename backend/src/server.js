@@ -7,6 +7,8 @@ const incidentRoutes = require("./routes/incidents");
 const metricsRoutes = require("./routes/metrics");
 const alertsRoutes = require("./routes/alerts");
 const remediationRoutes = require("./routes/remediations");
+const pipelineRoutes = require("./routes/pipelines");
+const securityRoutes = require("./routes/security");
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -64,6 +66,8 @@ app.use("/api/incidents", incidentRoutes);
 app.use("/api/metrics", metricsRoutes);
 app.use("/api/alerts", alertsRoutes);
 app.use("/api/remediations", remediationRoutes);
+app.use("/api/pipelines", pipelineRoutes);
+app.use("/api/security", securityRoutes);
 
 app.get("/api/deployments", async (req, res) => {
   try {
