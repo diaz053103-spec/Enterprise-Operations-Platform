@@ -1,0 +1,43 @@
+name: EOP Continuous Integration
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          NEXT_PUBLIC_API_URL=http://192.168.64.2:3001 npm run build
+
+      - name: Validate backend
+        working-directory: backend
+        run: |
+          npm ci
+          node --check src/server.js
+
+      - name: Install Ansible
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ansible
+
+      - name: Validate Ansible playbook
+        run: |
+          ansible-playbook --syntax-check \
+            -i infrastructure/ansible/inventory/hosts.ini.example \
+            infrastructure/ansible/playbooks/node_exporter.yml
