@@ -5,6 +5,12 @@ const pool = require("../config/database");
 
 const execFileAsync = promisify(execFile);
 const projectRoot = path.resolve(__dirname, "../../..");
+
+const inventoryPath = path.join(
+  projectRoot,
+  "infrastructure/ansible/inventory/hosts.ini"
+);
+
 const playbookPath = path.join(
   projectRoot,
   "infrastructure/ansible/playbooks/restart_node_exporter.yml"
@@ -28,7 +34,6 @@ async function executeNodeExporterRemediation({
   try {
     await client.query("BEGIN");
 
-    // Serialize reservations for this incident to prevent concurrent runs.
     await client.query(
       "SELECT pg_advisory_xact_lock($1::bigint)",
       [incidentId]
@@ -78,7 +83,6 @@ async function executeNodeExporterRemediation({
       );
     }
 
-    // Automatic execution is one-shot per incident, including failed runs.
     if (automatic) {
       const previous = await client.query(
         `SELECT id, status FROM remediation_runs
@@ -120,7 +124,7 @@ async function executeNodeExporterRemediation({
   try {
     const execution = await execFileAsync(
       "ansible-playbook",
-      [playbookPath],
+      ["-i", inventoryPath, playbookPath],
       {
         cwd: projectRoot,
         timeout: 120000,
@@ -130,13 +134,45 @@ async function executeNodeExporterRemediation({
 
     const output = `${execution.stdout || ""}\n${execution.stderr || ""}`.trim();
 
-    // The playbook exits successfully only after both verification tasks pass.
+    const recap = output.match(
+      /eop-linux-01\s*:\s*ok=(\d+)\s+changed=(\d+)\s+unreachable=(\d+)\s+failed=(\d+)\s+skipped=(\d+)/
+    );
+
+    if (!recap) {
+      throw new Error(
+        "Ansible did not report an execution recap for eop-linux-01. Remediation cannot be verified."
+      );
+    }
+
+    const [, ok, changed, unreachable, failed, skipped] = recap.map(Number);
+
+    if (
+      ok < 1 ||
+      changed < 1 ||
+      unreachable !== 0 ||
+      failed !== 0 ||
+      skipped !== 0
+    ) {
+      throw new Error(
+        `Ansible execution was not fully successful: ok=${ok}, changed=${changed}, unreachable=${unreachable}, failed=${failed}, skipped=${skipped}`
+      );
+    }
+
     const verification = {
       verified_by: "ansible-playbook",
       result: "PASSED",
+      target: "eop-linux-01",
+      recap: {
+        ok,
+        changed,
+        unreachable,
+        failed,
+        skipped
+      },
       checks: [
-        "prometheus-node-exporter systemd service is active",
-        "GET http://127.0.0.1:9100/metrics returned HTTP 200"
+        "Node Exporter restart task executed",
+        "Node Exporter systemd service verified active",
+        "Node Exporter metrics endpoint returned HTTP 200"
       ]
     };
 
