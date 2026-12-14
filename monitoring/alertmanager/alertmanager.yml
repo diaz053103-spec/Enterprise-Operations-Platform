@@ -10,7 +10,7 @@ route:
 receivers:
   - name: eop-webhook
     webhook_configs:
-      - url: http://host.docker.internal:3001/api/alerts/webhook
+      - url: http://192.168.64.2:3001/api/alerts/webhook
         http_config:
           authorization:
             type: Bearer

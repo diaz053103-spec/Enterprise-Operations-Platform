@@ -1,0 +1,191 @@
+const path = require("path");
+const { execFile } = require("child_process");
+const { promisify } = require("util");
+const pool = require("../config/database");
+
+const execFileAsync = promisify(execFile);
+const projectRoot = path.resolve(__dirname, "../../..");
+const playbookPath = path.join(
+  projectRoot,
+  "infrastructure/ansible/playbooks/restart_node_exporter.yml"
+);
+
+class RemediationError extends Error {
+  constructor(message, statusCode = 500) {
+    super(message);
+    this.statusCode = statusCode;
+  }
+}
+
+async function executeNodeExporterRemediation({
+  incidentId,
+  initiatedBy = "EOP_OPERATOR",
+  automatic = false
+}) {
+  let runId;
+  const client = await pool.connect();
+
+  try {
+    await client.query("BEGIN");
+
+    // Serialize reservations for this incident to prevent concurrent runs.
+    await client.query(
+      "SELECT pg_advisory_xact_lock($1::bigint)",
+      [incidentId]
+    );
+
+    const incidentResult = await client.query(
+      `SELECT i.id, i.status, i.server_id, s.hostname
+       FROM incidents i
+       JOIN servers s ON s.id = i.server_id
+       WHERE i.id = $1
+       FOR UPDATE OF i`,
+      [incidentId]
+    );
+
+    if (incidentResult.rowCount === 0) {
+      throw new RemediationError("Incident not found", 404);
+    }
+
+    const incident = incidentResult.rows[0];
+
+    if (!["OPEN", "INVESTIGATING", "MITIGATED"].includes(incident.status)) {
+      throw new RemediationError(
+        `Cannot remediate an incident with status ${incident.status}`,
+        409
+      );
+    }
+
+    if (incident.hostname !== "eop-linux-01") {
+      throw new RemediationError(
+        "No approved remediation exists for this server",
+        400
+      );
+    }
+
+    const running = await client.query(
+      `SELECT id FROM remediation_runs
+       WHERE incident_id = $1
+         AND action = 'RESTART_NODE_EXPORTER'
+         AND status = 'RUNNING'`,
+      [incidentId]
+    );
+
+    if (running.rowCount > 0) {
+      throw new RemediationError(
+        "A remediation is already running for this incident",
+        409
+      );
+    }
+
+    // Automatic execution is one-shot per incident, including failed runs.
+    if (automatic) {
+      const previous = await client.query(
+        `SELECT id, status FROM remediation_runs
+         WHERE incident_id = $1
+           AND action = 'RESTART_NODE_EXPORTER'
+         ORDER BY started_at DESC
+         LIMIT 1`,
+        [incidentId]
+      );
+
+      if (previous.rowCount > 0) {
+        await client.query("COMMIT");
+        return {
+          skipped: true,
+          reason: "Automatic remediation was already attempted for this incident",
+          previous_run_id: previous.rows[0].id,
+          previous_status: previous.rows[0].status
+        };
+      }
+    }
+
+    const inserted = await client.query(
+      `INSERT INTO remediation_runs
+       (incident_id, server_id, action, status, initiated_by)
+       VALUES ($1, $2, 'RESTART_NODE_EXPORTER', 'RUNNING', $3)
+       RETURNING id`,
+      [incident.id, incident.server_id, initiatedBy]
+    );
+
+    runId = inserted.rows[0].id;
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+
+  try {
+    const execution = await execFileAsync(
+      "ansible-playbook",
+      [playbookPath],
+      {
+        cwd: projectRoot,
+        timeout: 120000,
+        maxBuffer: 1024 * 1024
+      }
+    );
+
+    const output = `${execution.stdout || ""}\n${execution.stderr || ""}`.trim();
+
+    // The playbook exits successfully only after both verification tasks pass.
+    const verification = {
+      verified_by: "ansible-playbook",
+      result: "PASSED",
+      checks: [
+        "prometheus-node-exporter systemd service is active",
+        "GET http://127.0.0.1:9100/metrics returned HTTP 200"
+      ]
+    };
+
+    await pool.query(
+      `UPDATE remediation_runs
+       SET status = 'SUCCESS',
+           completed_at = CURRENT_TIMESTAMP,
+           execution_output = $1,
+           verification = $2::jsonb
+       WHERE id = $3`,
+      [output.slice(-20000), JSON.stringify(verification), runId]
+    );
+
+    await pool.query(
+      `UPDATE incidents
+       SET status = 'MITIGATED'
+       WHERE id = $1
+         AND status IN ('OPEN', 'INVESTIGATING')`,
+      [incidentId]
+    );
+
+    return {
+      success: true,
+      run_id: runId,
+      status: "SUCCESS",
+      verification,
+      output
+    };
+  } catch (error) {
+    const output = [
+      error.stdout || "",
+      error.stderr || "",
+      error.message || "Unknown remediation error"
+    ].join("\n").trim().slice(-20000);
+
+    await pool.query(
+      `UPDATE remediation_runs
+       SET status = 'FAILED',
+           completed_at = CURRENT_TIMESTAMP,
+           execution_output = $1
+       WHERE id = $2`,
+      [output, runId]
+    );
+
+    throw new RemediationError(
+      `Remediation run ${runId} failed: ${error.message || "Ansible execution failed"}`,
+      500
+    );
+  }
+}
+
+module.exports = { executeNodeExporterRemediation };

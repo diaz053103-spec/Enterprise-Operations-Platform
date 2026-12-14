@@ -1,6 +1,9 @@
 const express = require("express");
 const { randomBytes, timingSafeEqual } = require("crypto");
 const pool = require("../config/database");
+const {
+  executeNodeExporterRemediation
+} = require("../services/remediation");
 
 const router = express.Router();
 
@@ -8,12 +11,13 @@ function authenticateWebhook(req, res, next) {
   const expected = process.env.ALERTMANAGER_WEBHOOK_TOKEN;
 
   if (!expected) {
-    return res.status(503).json({ error: "Webhook authentication is not configured" });
+    return res.status(503).json({
+      error: "Webhook authentication is not configured"
+    });
   }
 
-  const supplied = req.get("authorization") || "";
+  const suppliedBuffer = Buffer.from(req.get("authorization") || "");
   const expectedBuffer = Buffer.from(`Bearer ${expected}`);
-  const suppliedBuffer = Buffer.from(supplied);
 
   if (
     suppliedBuffer.length !== expectedBuffer.length ||
@@ -22,9 +26,8 @@ function authenticateWebhook(req, res, next) {
     return res.status(401).json({ error: "Unauthorized webhook request" });
   }
 
-  next();
+  return next();
 }
-
 
 const severityMap = {
   warning: "MEDIUM",
@@ -41,25 +44,22 @@ router.post("/webhook", authenticateWebhook, async (req, res) => {
   }
 
   const client = await pool.connect();
+  const results = [];
+  const autoRemediationCandidates = [];
 
   try {
     await client.query("BEGIN");
 
-    const results = [];
-
     for (const alert of alerts) {
       const labels = alert.labels || {};
       const annotations = alert.annotations || {};
-
       const alertName = labels.alertname;
       const alertStatus = String(alert.status || status || "").toLowerCase();
       const hostname = labels.hostname || "eop-linux-01";
       const fingerprint = alert.fingerprint;
 
       if (!alertName || !fingerprint) {
-        throw new Error(
-          "Alert is missing alertname or fingerprint"
-        );
+        throw new Error("Alert is missing alertname or fingerprint");
       }
 
       const serverResult = await client.query(
@@ -103,7 +103,9 @@ router.post("/webhook", authenticateWebhook, async (req, res) => {
 
         results.push({
           fingerprint,
-          action: recovered.rowCount ? "RECOVERY_RECORDED" : "NO_ACTIVE_INCIDENT",
+          action: recovered.rowCount
+            ? "RECOVERY_RECORDED"
+            : "NO_ACTIVE_INCIDENT",
           incident: recovered.rows[0] || null
         });
 
@@ -111,8 +113,10 @@ router.post("/webhook", authenticateWebhook, async (req, res) => {
       }
 
       if (alertStatus !== "firing") {
-        throw new Error(`Unsupported alert status: ${status}`);
+        throw new Error(`Unsupported alert status: ${alertStatus}`);
       }
+
+      let incident;
 
       if (existing.rowCount > 0) {
         const updated = await client.query(
@@ -125,63 +129,97 @@ router.post("/webhook", authenticateWebhook, async (req, res) => {
           [alertName, description, existing.rows[0].id]
         );
 
+        incident = updated.rows[0];
+
         results.push({
           fingerprint,
           action: "UPDATED",
-          incident: updated.rows[0]
+          incident
         });
+      } else {
+        const incidentKey =
+          `INC-${randomBytes(4).toString("hex").toUpperCase()}`;
 
-        continue;
+        const created = await client.query(
+          `INSERT INTO incidents (
+             incident_key,
+             server_id,
+             title,
+             description,
+             severity,
+             source,
+             alert_fingerprint,
+             alert_name,
+             alert_status
+           )
+           VALUES ($1, $2, $3, $4, $5, 'PROMETHEUS', $6, $7, 'FIRING')
+           RETURNING id, incident_key, status`,
+          [
+            incidentKey,
+            serverId,
+            `${alertName} on ${hostname}`,
+            description,
+            severity,
+            fingerprint,
+            alertName
+          ]
+        );
+
+        incident = created.rows[0];
+
+        results.push({
+          fingerprint,
+          action: "CREATED",
+          incident
+        });
       }
 
-      const incidentKey =
-        `INC-${randomBytes(4).toString("hex").toUpperCase()}`;
-
-      const created = await client.query(
-        `INSERT INTO incidents (
-           incident_key,
-           server_id,
-           title,
-           description,
-           severity,
-           source,
-           alert_fingerprint,
-           alert_name,
-           alert_status
-         )
-         VALUES ($1, $2, $3, $4, $5, 'PROMETHEUS', $6, $7, 'FIRING')
-         RETURNING id, incident_key, status`,
-        [
-          incidentKey,
-          serverId,
-          `${alertName} on ${hostname}`,
-          description,
-          severity,
-          fingerprint,
-          alertName
-        ]
-      );
-
-      results.push({
-        fingerprint,
-        action: "CREATED",
-        incident: created.rows[0]
-      });
+      // Only this exact alert/server combination is approved for automation.
+      if (
+        alertName === "ServerUnavailable" &&
+        hostname === "eop-linux-01" &&
+        ["OPEN", "INVESTIGATING", "MITIGATED"].includes(incident.status)
+      ) {
+        autoRemediationCandidates.push(incident.id);
+      }
     }
 
     await client.query("COMMIT");
 
-    res.status(200).json({
+    // Respond to Alertmanager without waiting for Ansible to finish.
+    for (const incidentId of [...new Set(autoRemediationCandidates)]) {
+      setImmediate(() => {
+        executeNodeExporterRemediation({
+          incidentId,
+          initiatedBy: "EOP_AUTOMATION",
+          automatic: true
+        })
+          .then(result => {
+            console.log("Automatic remediation result:", {
+              incidentId,
+              ...result
+            });
+          })
+          .catch(error => {
+            console.error("Automatic remediation failed:", {
+              incidentId,
+              error: error.message
+            });
+          });
+      });
+    }
+
+    return res.status(200).json({
       status: "success",
       processed: results.length,
+      automaticRemediationQueued: [...new Set(autoRemediationCandidates)].length,
       results
     });
   } catch (error) {
-    await client.query("ROLLBACK");
-
+    await client.query("ROLLBACK").catch(() => {});
     console.error("Alert webhook error:", error.message);
 
-    res.status(500).json({
+    return res.status(500).json({
       error: "Unable to process Prometheus alert"
     });
   } finally {
