@@ -1,15 +1,37 @@
 const express = require("express");
-const { randomBytes } = require("crypto");
+const { randomBytes, timingSafeEqual } = require("crypto");
 const pool = require("../config/database");
 
 const router = express.Router();
+
+function authenticateWebhook(req, res, next) {
+  const expected = process.env.ALERTMANAGER_WEBHOOK_TOKEN;
+
+  if (!expected) {
+    return res.status(503).json({ error: "Webhook authentication is not configured" });
+  }
+
+  const supplied = req.get("authorization") || "";
+  const expectedBuffer = Buffer.from(`Bearer ${expected}`);
+  const suppliedBuffer = Buffer.from(supplied);
+
+  if (
+    suppliedBuffer.length !== expectedBuffer.length ||
+    !timingSafeEqual(suppliedBuffer, expectedBuffer)
+  ) {
+    return res.status(401).json({ error: "Unauthorized webhook request" });
+  }
+
+  next();
+}
+
 
 const severityMap = {
   warning: "MEDIUM",
   critical: "CRITICAL"
 };
 
-router.post("/webhook", async (req, res) => {
+router.post("/webhook", authenticateWebhook, async (req, res) => {
   const { status, alerts } = req.body;
 
   if (!Array.isArray(alerts) || alerts.length === 0) {

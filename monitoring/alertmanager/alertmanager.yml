@@ -11,4 +11,8 @@ receivers:
   - name: eop-webhook
     webhook_configs:
       - url: http://host.docker.internal:3001/api/alerts/webhook
+        http_config:
+          authorization:
+            type: Bearer
+            credentials_file: /etc/alertmanager/secrets/eop-webhook-token
         send_resolved: true

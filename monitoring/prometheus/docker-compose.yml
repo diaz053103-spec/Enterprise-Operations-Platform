@@ -22,6 +22,7 @@ services:
       - "9093:9093"
     volumes:
       - ../alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - /opt/eop/secrets/eop-webhook-token:/etc/alertmanager/secrets/eop-webhook-token:ro
     command:
       - "--config.file=/etc/alertmanager/alertmanager.yml"
     restart: unless-stopped

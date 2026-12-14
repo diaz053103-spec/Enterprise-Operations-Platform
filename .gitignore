@@ -39,3 +39,6 @@ coverage/
 
 # Local Ansible inventory
 infrastructure/ansible/inventory/hosts.ini
+
+# Alertmanager webhook secrets
+monitoring/alertmanager/secrets/
