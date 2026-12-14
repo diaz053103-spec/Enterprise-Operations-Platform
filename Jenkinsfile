@@ -1,3 +1,39 @@
+import groovy.json.JsonOutput
+
+def reportEopEvent(String eventName, String stageName = '', String status = '', String details = '') {
+    def payload = [
+        event: eventName,
+        buildNumber: env.BUILD_NUMBER ?: '0',
+        buildUrl: env.BUILD_URL ?: '',
+        branch: env.BRANCH_NAME ?: env.GIT_BRANCH ?: 'main',
+        commitHash: env.GIT_COMMIT ?: '',
+        triggeredBy: env.BUILD_USER_ID ?: 'Jenkins',
+        stage: stageName,
+        status: status,
+        details: details
+    ]
+
+    def json = JsonOutput.toJson(payload)
+
+    withEnv(["EOP_EVENT_JSON=${json}"]) {
+        int result = sh(
+            returnStatus: true,
+            script: '''
+                set +x
+                curl --silent --show-error --fail --max-time 10 \
+                    -X POST "http://192.168.64.2:3001/api/pipelines/events" \
+                    -H "Authorization: Bearer $EOP_REPORT_TOKEN" \
+                    -H "Content-Type: application/json" \
+                    --data "$EOP_EVENT_JSON" >/dev/null
+            '''
+        )
+
+        if (result != 0) {
+            echo "WARNING: EOP reporting failed for event: ${eventName}. Build will continue."
+        }
+    }
+}
+
 pipeline {
     agent any
 
@@ -15,18 +51,35 @@ pipeline {
         PROJECT_NAME = 'Enterprise Operations Platform'
         DEPLOY_HOST = '192.168.64.2'
         DEPLOY_USER = 'eopadmin1'
+        EOP_REPORT_TOKEN = credentials('eop-jenkins-report-token')
     }
 
     stages {
         stage('Checkout') {
             steps {
+                script {
+                    reportEopEvent('run_started', '', 'RUNNING', 'Jenkins build started')
+                    reportEopEvent('stage_started', env.STAGE_NAME)
+                }
                 echo "Checking out ${PROJECT_NAME}"
                 checkout scm
+            }
+            post {
+                success {
+                    script { reportEopEvent('stage_completed', env.STAGE_NAME, 'SUCCESS') }
+                }
+                failure {
+                    script { reportEopEvent('stage_completed', env.STAGE_NAME, 'FAILED') }
+                }
+                aborted {
+                    script { reportEopEvent('stage_completed', env.STAGE_NAME, 'SKIPPED') }
+                }
             }
         }
 
         stage('Validate Project') {
             steps {
+                script { reportEopEvent('stage_started', env.STAGE_NAME) }
                 sh '''
                     set -eu
                     test -f frontend/package.json
@@ -39,10 +92,22 @@ pipeline {
                     npm --version
                 '''
             }
+            post {
+                success {
+                    script { reportEopEvent('stage_completed', env.STAGE_NAME, 'SUCCESS') }
+                }
+                failure {
+                    script { reportEopEvent('stage_completed', env.STAGE_NAME, 'FAILED') }
+                }
+                aborted {
+                    script { reportEopEvent('stage_completed', env.STAGE_NAME, 'SKIPPED') }
+                }
+            }
         }
 
         stage('Build Frontend') {
             steps {
+                script { reportEopEvent('stage_started', env.STAGE_NAME) }
                 dir('frontend') {
                     sh '''
                         set -eu
@@ -51,10 +116,22 @@ pipeline {
                     '''
                 }
             }
+            post {
+                success {
+                    script { reportEopEvent('stage_completed', env.STAGE_NAME, 'SUCCESS') }
+                }
+                failure {
+                    script { reportEopEvent('stage_completed', env.STAGE_NAME, 'FAILED') }
+                }
+                aborted {
+                    script { reportEopEvent('stage_completed', env.STAGE_NAME, 'SKIPPED') }
+                }
+            }
         }
 
         stage('Validate Backend') {
             steps {
+                script { reportEopEvent('stage_started', env.STAGE_NAME) }
                 dir('backend') {
                     sh '''
                         set -eu
@@ -64,10 +141,23 @@ pipeline {
                     '''
                 }
             }
+            post {
+                success {
+                    script { reportEopEvent('stage_completed', env.STAGE_NAME, 'SUCCESS') }
+                }
+                failure {
+                    script { reportEopEvent('stage_completed', env.STAGE_NAME, 'FAILED') }
+                }
+                aborted {
+                    script { reportEopEvent('stage_completed', env.STAGE_NAME, 'SKIPPED') }
+                }
+            }
         }
 
         stage('Deploy to Ubuntu') {
             steps {
+                script { reportEopEvent('stage_started', env.STAGE_NAME) }
+
                 sshagent(credentials: ['eop-ubuntu-deploy']) {
                     sh '''
                         set -eu
@@ -96,7 +186,6 @@ npm prune --omit=dev
 
 echo "===== RESTARTING FRONTEND ====="
 sudo systemctl restart eop-frontend
-
 sleep 5
 
 echo "===== VERIFYING BACKEND ====="
@@ -113,17 +202,29 @@ REMOTE
                     '''
                 }
             }
+            post {
+                success {
+                    script { reportEopEvent('stage_completed', env.STAGE_NAME, 'SUCCESS') }
+                }
+                failure {
+                    script { reportEopEvent('stage_completed', env.STAGE_NAME, 'FAILED') }
+                }
+                aborted {
+                    script { reportEopEvent('stage_completed', env.STAGE_NAME, 'SKIPPED') }
+                }
+            }
         }
     }
 
     post {
-        success {
-            echo 'EOP CI/CD pipeline completed successfully!'
-        }
-        failure {
-            echo 'EOP pipeline failed. Review the stage logs.'
-        }
         always {
+            script {
+                def result = currentBuild.currentResult ?: 'SUCCESS'
+                def status = result == 'SUCCESS' ? 'SUCCESS' :
+                             result == 'ABORTED' ? 'ABORTED' : 'FAILED'
+
+                reportEopEvent('run_completed', '', status, "Jenkins result: ${result}")
+            }
             echo 'EOP pipeline execution finished.'
         }
     }
