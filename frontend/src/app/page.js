@@ -55,8 +55,48 @@ export default function Home() {
 
       setHealth(data[0]);
       setServers(Array.isArray(data[1]) ? data[1] : data[1].servers || []);
-      setIncidents(Array.isArray(data[2]) ? data[2] : data[2].incidents || []);
+      const incidentList = Array.isArray(data[2]) ? data[2] : data[2].incidents || [];
+      setIncidents(incidentList);
       setDeployments(Array.isArray(data[3]) ? data[3] : data[3].deployments || []);
+
+      // Load remediation history for every incident so automated actions
+      // appear without requiring an operator to open or execute anything.
+      const historyEntries = await Promise.all(
+        incidentList.map(async incident => {
+          try {
+            const response = await fetch(
+              `${API}/api/remediations/${incident.id}/runs`,
+              { cache: "no-store" }
+            );
+            if (!response.ok) return null;
+            const history = await response.json();
+            return [incident.id, Array.isArray(history) ? history : []];
+          } catch {
+            return null;
+          }
+        })
+      );
+
+      setRemediationData(prev => {
+        const next = { ...prev };
+        for (const entry of historyEntries) {
+          if (!entry) continue;
+          const [id, history] = entry;
+          if (!history.length) {
+            if (next[id]) next[id] = { ...next[id], history: [] };
+            continue;
+          }
+          const latest = history[0];
+          next[id] = {
+            ...next[id],
+            status: latest.status,
+            message: latest.execution_output || "",
+            verification: latest.verification || null,
+            history
+          };
+        }
+        return next;
+      });
       try {
         const metricsResponse = await fetch(`${API}/api/metrics`, {
           cache: "no-store"
@@ -433,23 +473,66 @@ export default function Home() {
               </button>
             </div>
 
-            {remediation.status && <div className="remediation-result">
-              <div><strong>REMEDIATION RESULT</strong> <Pill value={remediation.status} /></div>
-              <p>{remediation.message}</p>
+            {remediation.history?.length > 0 && <div className="remediation-result">
+              <div className="remediation-result-head">
+                <div>
+                  <span className="kicker">AUTOMATION & RESPONSE</span>
+                  <strong>REMEDIATION ACTIVITY</strong>
+                </div>
+                <Pill value={remediation.status} />
+              </div>
 
-              {remediation.verification && <small>
-                Node Exporter: {remediation.verification.service_status} /
-                Metrics endpoint: HTTP {remediation.verification.metrics_http_status}
-              </small>}
+              {remediation.history.map(run => {
+                const verification = run.verification || {};
+                const recap = verification.recap || {};
+                const automated = String(run.initiated_by || "").toUpperCase() === "EOP_AUTOMATION";
 
-              {remediation.history?.length > 0 && <div>
-                <strong>EXECUTION HISTORY</strong>
-                {remediation.history.map(run => <div className="registry-row" key={run.id}>
-                  <span>Run #{run.id} / {run.action}</span>
-                  <Pill value={run.status} />
-                  <small>{new Date(run.started_at).toLocaleString()}</small>
-                </div>)}
-              </div>}
+                return <div className="remediation-run" key={run.id}>
+                  <div className="remediation-run-top">
+                    <div>
+                      <strong>RUN #{run.id} · {run.action}</strong>
+                      <small>{new Date(run.started_at).toLocaleString()}</small>
+                    </div>
+                    <div className="remediation-run-tags">
+                      <span className={`remediation-origin ${automated ? "automated" : "operator"}`}>
+                        {automated ? "AUTOMATED" : "OPERATOR-INITIATED"}
+                      </span>
+                      <Pill value={run.status} />
+                    </div>
+                  </div>
+
+                  <div className="remediation-run-meta">
+                    <span>INITIATED BY <b>{run.initiated_by || "UNKNOWN"}</b></span>
+                    <span>COMPLETED <b>{run.completed_at ? new Date(run.completed_at).toLocaleString() : "IN PROGRESS"}</b></span>
+                  </div>
+
+                  {verification.result && <div className="remediation-verification">
+                    <div className="remediation-verification-title">
+                      <strong>EXECUTION VERIFICATION</strong>
+                      <Pill value={verification.result} />
+                    </div>
+                    {verification.target && <small>TARGET: {verification.target}</small>}
+                    {verification.checks?.map((check, index) =>
+                      <div className="verification-check" key={index}>
+                        <span>✓</span>{check}
+                      </div>
+                    )}
+                    {Object.keys(recap).length > 0 && <div className="remediation-recap">
+                      <span>OK <b>{recap.ok ?? "—"}</b></span>
+                      <span>CHANGED <b>{recap.changed ?? "—"}</b></span>
+                      <span>FAILED <b>{recap.failed ?? "—"}</b></span>
+                      <span>SKIPPED <b>{recap.skipped ?? "—"}</b></span>
+                      <span>UNREACHABLE <b>{recap.unreachable ?? "—"}</b></span>
+                    </div>}
+                  </div>}
+
+                  {run.status === "FAILED" && run.execution_output &&
+                    <details className="remediation-output">
+                      <summary>VIEW EXECUTION ERROR</summary>
+                      <pre>{run.execution_output}</pre>
+                    </details>}
+                </div>;
+              })}
             </div>}
           </div>;
         })}
