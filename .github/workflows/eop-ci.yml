@@ -9,11 +9,11 @@ on:
 permissions:
   contents: read
   pull-requests: write
+  actions: read
 
 jobs:
   validate:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -31,15 +31,34 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Scan dependencies and infrastructure
-        uses: aquasecurity/trivy-action@v0.36.0
+        uses: aquasecurity/trivy-action@0.36.0
         with:
           scan-type: fs
           scan-ref: .
           scanners: vuln,misconfig
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          format: table
-          exit-code: '1'
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
+          ignore-unfixed: false
+          format: json
+          output: trivy-results.json
+          exit-code: '0'
+
+      - name: Upload Trivy JSON report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-json-report
+          path: trivy-results.json
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Enforce High and Critical vulnerability policy
+        run: |
+          if jq -e '[.Results[]?.Vulnerabilities[]? | select(.Severity == "HIGH" or .Severity == "CRITICAL")] | length == 0' trivy-results.json >/dev/null; then
+            echo "No High or Critical vulnerabilities detected."
+          else
+            echo "::error::High or Critical vulnerabilities detected. Review the Trivy report."
+            exit 1
+          fi
 
       - name: Validate frontend
         working-directory: frontend

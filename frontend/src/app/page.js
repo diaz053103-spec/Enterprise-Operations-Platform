@@ -540,8 +540,68 @@ export default function Home() {
               <span>COMMIT</span><strong>{securityData?.latest?.commit?.slice(0, 12) || "—"}</strong>
             </div>
             {securityData?.latest?.url && <a className="security-link" href={securityData.latest.url} target="_blank" rel="noreferrer">OPEN GITHUB WORKFLOW ↗</a>}
-            <p className="security-note">Scan status reflects GitHub Actions step results. Detailed vulnerability findings are not represented unless structured scan results are collected.</p>
+            <p className="security-note">Scan status reflects GitHub Actions results. Trivy JSON findings are retrieved from GitHub artifacts and retained in the EOP database.</p>
           </div>
+        </div>
+
+        <div className="security-subpanel">
+          <div className="section-head">
+            <div>
+              <span className="kicker">TRIVY / SOFTWARE SUPPLY CHAIN</span>
+              <h2>Vulnerability findings</h2>
+            </div>
+            <span className="feed-count">
+              {securityData?.vulnerabilityReport?.available
+                ? `${securityData.vulnerabilityReport.total} FINDINGS`
+                : "REPORT PENDING"}
+            </span>
+          </div>
+
+          {!securityData?.vulnerabilityReport?.available ? (
+            <div className="feed-empty">
+              {securityData?.vulnerabilityReport?.message || "Waiting for a completed Trivy scan report."}
+            </div>
+          ) : (
+            <>
+              <div className="security-summary-grid">
+                {["CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN"].map(severity => (
+                  <div className="security-card" key={severity}>
+                    <span className="telemetry-label">{severity}</span>
+                    <div className="security-card-number">
+                      {securityData.vulnerabilityReport.counts?.[severity] ?? 0}
+                    </div>
+                    <small>Detected vulnerabilities</small>
+                  </div>
+                ))}
+              </div>
+
+              {!securityData.vulnerabilityReport.findings?.length ? (
+                <div className="feed-empty">No package vulnerabilities were reported by Trivy.</div>
+              ) : securityData.vulnerabilityReport.findings.map((finding, i) => (
+                <div className="registry-row" key={`${finding.vulnerabilityId}-${finding.packageName}-${i}`}>
+                  <div>
+                    <strong>{finding.vulnerabilityId} — {finding.packageName}</strong>
+                    <small>
+                      {finding.target} / Installed: {finding.installedVersion}
+                      {" / "}Fixed: {finding.fixedVersion}
+                    </small>
+                    <small>{finding.title}</small>
+                  </div>
+                  <Pill value={finding.severity} />
+                  {finding.primaryUrl && (
+                    <a className="security-link compact-link"
+                       href={finding.primaryUrl}
+                       target="_blank"
+                       rel="noreferrer">DETAILS ↗</a>
+                  )}
+                </div>
+              ))}
+              <p className="security-note">
+                Showing up to 100 findings from the latest completed scan.
+                Full scan history is retained in the EOP database.
+              </p>
+            </>
+          )}
         </div>
 
         <div className="section-head security-history-head">
