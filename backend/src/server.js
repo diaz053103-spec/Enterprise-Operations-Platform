@@ -9,6 +9,7 @@ const alertsRoutes = require("./routes/alerts");
 const remediationRoutes = require("./routes/remediations");
 const pipelineRoutes = require("./routes/pipelines");
 const securityRoutes = require("./routes/security");
+const { startIncidentLifecycleWorker } = require("./services/incidentLifecycle");
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -98,5 +99,6 @@ app.get("/api/deployments", async (req, res) => {
 });
 
 app.listen(PORT, "0.0.0.0", () => {
+  startIncidentLifecycleWorker();
   console.log(`EOP API listening on port ${PORT}`);
 });

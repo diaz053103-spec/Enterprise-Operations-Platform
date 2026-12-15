@@ -188,7 +188,11 @@ async function executeNodeExporterRemediation({
 
     await pool.query(
       `UPDATE incidents
-       SET status = 'MITIGATED'
+       SET status = 'MITIGATED',
+       mitigated_at = CURRENT_TIMESTAMP,
+       resolution_due_at = CURRENT_TIMESTAMP + INTERVAL '1 minute',
+       closure_due_at = NULL,
+       resolved_at = NULL
        WHERE id = $1
          AND status IN ('OPEN', 'INVESTIGATING')`,
       [incidentId]
