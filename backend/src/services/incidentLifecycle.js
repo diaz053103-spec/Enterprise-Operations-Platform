@@ -17,18 +17,19 @@ async function ensureSchema() {
   `);
 }
 
-async function isServerHealthy(ipAddress) {
+async function isServerHealthy() {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 5000);
 
   try {
     const response = await fetch(
-      `http://${ipAddress}:9100/metrics`,
+      "http://127.0.0.1:9100/metrics",
       { signal: controller.signal }
     );
 
     return response.status === 200;
-  } catch {
+  } catch (error) {
+    console.error("[Incident Lifecycle] Health check error:", error.message);
     return false;
   } finally {
     clearTimeout(timeout);
@@ -58,7 +59,7 @@ async function processLifecycle() {
     `);
 
     for (const incident of result.rows) {
-      const healthy = await isServerHealthy(incident.ip_address);
+      const healthy = await isServerHealthy();
 
       if (!healthy) {
         await pool.query(`
